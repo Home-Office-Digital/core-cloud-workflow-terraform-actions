@@ -141,6 +141,7 @@ jobs:
       # Dynatrace provider credentials; empty when not passed.
       DYNATRACE_ENVIRONMENT_ID: ${{ secrets.DYNATRACE_ENVIRONMENT_ID }}
       DYNATRACE_PLATFORM_TOKEN: ${{ secrets.DYNATRACE_PLATFORM_TOKEN }}
+      TF_VAR_global_tags: ${{ vars.GLOBAL_TAGS || '{}' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4

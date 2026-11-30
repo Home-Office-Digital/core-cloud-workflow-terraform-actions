@@ -259,3 +259,9 @@ renamed to `TF_VAR_global_tags`.
 Terraform does not automatically map `GLOBAL_TAGS` to `var.global_tags`.
 Version `1.2.6` does not include this environment variable; use `@main` or a
 release containing the fix.
+
+`terraform-multi-env-deploy.yml`, `terraform-pr-validation.yml` and
+`terraform-ephemeral-cleanup.yml` set `TF_VAR_global_tags` on their plan, apply
+and destroy jobs from the caller's `GLOBAL_TAGS` variable. A component only
+needs `variable "global_tags" { type = map(string) }`. The variable must hold a
+JSON object of string values; if it is unset, `global_tags` is `{}`.

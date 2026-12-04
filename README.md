@@ -85,6 +85,7 @@ Set `terraform-dir` and update the caller's `paths` filter. `deployments.json` i
 | --- | --- | --- | --- |
 | `development-environment`, `pre-release-environment`, `release-environment` | deploy (`development-environment` also cleanup) | `development`, `pre-release`, `release` | Environment each trigger deploys to. An empty value disables that trigger. `development-environment` also hosts ephemeral workspaces. |
 | `github_app_client_id`, `github_app_private_key`, `git_auth_token` | all | none | Credentials for private module sources. Both App secrets mint an App token; otherwise `git_auth_token` is used. Set both App secrets or neither. Replaces `pre-exec-script`. Git uses the token for `github.com` for the rest of the job. |
+| `read_repo_access_keys` | `standard-pipeline.yml` | none | Read-only deploy keys for private module repositories, from the caller's `READ_REPO_ACCESS_KEYS` secret. See [Accessing other private/internal repos](#accessing-other-privateinternal-repos). |
 | `tf-aws-tag-policy-compliance` | deploy, pr-validation | none | `warning` or `error`. Sets `TF_AWS_TAG_POLICY_COMPLIANCE`. |
 | `DYNATRACE_ENVIRONMENT_ID`, `DYNATRACE_PLATFORM_TOKEN` | all | none | Dynatrace provider credentials. |
 | `runner` | all | `ubuntu-latest` | Runner for jobs that call real providers. |
@@ -247,6 +248,23 @@ jobs:
       role-to-assume: '<AWS_ROLE_THAT_HAS_PERMISSIONS_TO_CREATE_AND_DESTROY_RESOURCES>'
     secrets:
       account_id: ${{ secrets.ACCOUNT_ID }}
+```
+
+### Accessing other private/internal repos
+
+A workflow's `GITHUB_TOKEN` can only read its own repository, so `terraform init` can't clone a private or internal module from another repository on its own. `standard-pipeline.yml` loads read-only deploy keys for those repositories when the caller passes `read_repo_access_keys`.
+
+The keys are created from the automation in `core-cloud-hod-git-configuration`.
+
+```yaml
+    secrets:
+      read_repo_access_keys: ${{ secrets.READ_REPO_ACCESS_KEYS }}
+```
+
+Before `terraform init`, the pipeline points that repository's `https://`, `git@` and `ssh://` URLs at the matching key over SSH.
+
+```hcl
+source = "git::https://github.com/Home-Office-Digital/core-cloud-codeartifact-tf-module.git?ref=1.1.0"
 ```
 
 ### Global tags

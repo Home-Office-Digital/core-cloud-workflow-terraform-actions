@@ -72,6 +72,9 @@ on:
       git_auth_token:
         description: "Token for private module sources, used when no GitHub App is set. The workflow configures git for github.com with it."
         required: false
+      read_repo_access_keys:
+        description: "Read-only deploy keys for private or internal module repositories. Pass the caller's READ_REPO_ACCESS_KEYS secret."
+        required: false
       sonar_host_url:
         description: "Ignored. SonarQube runs in the repository's own scan workflow; kept so existing callers don't fail."
         required: false
@@ -114,7 +117,7 @@ jobs:
       # The first step, so a bad folder name never reaches a shell.
       - name: Resolve terraform-dir
         id: dir
-        uses: Home-Office-Digital/core-cloud-workflow-terraform-actions/actions/pipeline/resolve-terraform-dir@1.4.0
+        uses: Home-Office-Digital/core-cloud-workflow-terraform-actions/actions/pipeline/resolve-terraform-dir@1.6.0
         with:
           terraform-dir: ${{ inputs.terraform-dir }}
           deployments-file: ${{ inputs.deployments-file }}
@@ -136,7 +139,7 @@ jobs:
       # The whole file, every environment, so a broken config fails the PR.
       - name: Validate deployments.json
         if: ${{ inputs.plan }}
-        uses: Home-Office-Digital/core-cloud-workflow-terraform-actions/actions/pipeline/validate-deployments@1.4.0
+        uses: Home-Office-Digital/core-cloud-workflow-terraform-actions/actions/pipeline/validate-deployments@1.6.0
         with:
           deployments-file: ${{ steps.dir.outputs.deployments-file }}
           components-dir: ${{ inputs.terraform-dir }}/components
@@ -144,7 +147,7 @@ jobs:
       - name: Expand deployments
         id: expand
         if: ${{ inputs.plan }}
-        uses: Home-Office-Digital/core-cloud-workflow-terraform-actions/actions/pipeline/expand-deployments@1.4.0
+        uses: Home-Office-Digital/core-cloud-workflow-terraform-actions/actions/pipeline/expand-deployments@1.6.0
         with:
           component: all
           deployment: all
@@ -155,7 +158,7 @@ jobs:
 
       - name: Find test targets
         id: test-targets
-        uses: Home-Office-Digital/core-cloud-workflow-terraform-actions/actions/pipeline/find-test-targets@1.4.0
+        uses: Home-Office-Digital/core-cloud-workflow-terraform-actions/actions/pipeline/find-test-targets@1.6.0
         with:
           include-modules: "true"
           components-dir: ${{ inputs.terraform-dir }}/components
@@ -202,7 +205,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Terraform Fmt
-        uses: Home-Office-Digital/core-cloud-workflow-terraform-actions/actions/fmt@1.4.0
+        uses: Home-Office-Digital/core-cloud-workflow-terraform-actions/actions/fmt@1.6.0
         with:
           working-directory: ${{ inputs.terraform-dir }}
           recursive: true
@@ -233,11 +236,90 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Git auth
-        uses: Home-Office-Digital/core-cloud-workflow-terraform-actions/actions/pipeline/git-auth@1.4.0
+        uses: Home-Office-Digital/core-cloud-workflow-terraform-actions/actions/pipeline/git-auth@1.6.0
         with:
           github-app-client-id: ${{ secrets.github_app_client_id }}
           github-app-private-key: ${{ secrets.github_app_private_key }}
           git-auth-token: ${{ secrets.git_auth_token }}
+
+      # Use the same key format and repository-specific rewrites as standard-pipeline.
+      - &load-read-repo-access-keys
+        name: Load Read Repo Access Keys
+        shell: bash
+        env:
+          READ_REPO_ACCESS_KEYS: ${{ secrets.read_repo_access_keys }}
+        run: |
+          set -euo pipefail
+          umask 077
+
+          if [[ -z "${READ_REPO_ACCESS_KEYS}" ]]; then
+            echo "No read_repo_access_keys passed, skipping."
+            exit 0
+          fi
+
+          dir="$(mktemp -d "${RUNNER_TEMP}/read-repo-access.XXXXXX")"
+          curl -fsSL --retry 3 https://api.github.com/meta \
+            | jq -er '.ssh_keys[] | "github.com " + .' > "${dir}/known_hosts"
+
+          tr -d '\r' <<< "${READ_REPO_ACCESS_KEYS}" | awk -v dir="${dir}" '
+            /^-----BEGIN OPENSSH PRIVATE KEY-----$/ { n++; file = sprintf("%s/key_%d", dir, n) }
+            file != "" { print > file }
+            /^-----END OPENSSH PRIVATE KEY-----$/ { close(file); file = "" }
+          '
+
+          shopt -s nullglob
+          keys=("${dir}"/key_*)
+          if (( ${#keys[@]} == 0 )); then
+            echo "::error::read_repo_access_keys holds no OpenSSH private keys."
+            exit 1
+          fi
+
+          count="${GIT_CONFIG_COUNT:-0}"
+          n=0
+          for key in "${keys[@]}"; do
+            n=$((n + 1))
+            comment="$(ssh-keygen -lf "${key}" | awk '{ $1 = ""; $2 = ""; $NF = ""; gsub(/^ +| +$/, ""); print }')"
+            if [[ ! "${comment}" =~ ^git@github\.com:([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)\.git$ ]]; then
+              echo "::error::Read repo access key ${n} must have a git@github.com:<owner>/<repo>.git comment."
+              exit 1
+            fi
+            repo_path="${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"
+            host="read-repo-access-${n}"
+            {
+              echo "Host ${host}"
+              echo "  HostName github.com"
+              echo "  User git"
+              echo "  IdentityFile \"${key}\""
+              echo "  IdentitiesOnly yes"
+              echo "  IdentityAgent none"
+              echo "  BatchMode yes"
+              echo "  HostKeyAlias github.com"
+              echo "  UserKnownHostsFile \"${dir}/known_hosts\""
+              echo "  StrictHostKeyChecking yes"
+            } >> "${dir}/ssh_config"
+
+            for url in "https://github.com/${repo_path}.git" \
+                       "git@github.com:${repo_path}.git" \
+                       "ssh://git@github.com/${repo_path}.git"; do
+              {
+                echo "GIT_CONFIG_KEY_${count}=url.ssh://${host}/${repo_path}.git.insteadOf"
+                echo "GIT_CONFIG_VALUE_${count}=${url}"
+              } >> "${GITHUB_ENV}"
+              count=$((count + 1))
+            done
+
+            greeting="$(ssh -F "${dir}/ssh_config" -T "${host}" 2>&1 || true)"
+            if [[ "${greeting}" != *"successfully authenticated"* ]]; then
+              echo "::error::GitHub rejected the read repo access key for ${repo_path}. Check the deploy key still exists on that repository."
+              exit 1
+            fi
+            echo "Loaded read-only deploy key for ${repo_path}"
+          done
+
+          {
+            echo "GIT_CONFIG_COUNT=${count}"
+            echo "GIT_SSH_COMMAND=ssh -F \"${dir}/ssh_config\""
+          } >> "${GITHUB_ENV}"
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
@@ -250,7 +332,7 @@ jobs:
         run: terraform init -backend=false -input=false
 
       - name: Terraform Test
-        uses: Home-Office-Digital/core-cloud-workflow-terraform-actions/actions/test@1.4.0
+        uses: Home-Office-Digital/core-cloud-workflow-terraform-actions/actions/test@1.6.0
         with:
           working-directory: ${{ matrix.target.dir }}
 
@@ -285,7 +367,7 @@ jobs:
 
       - name: Resolve leg config
         id: account
-        uses: Home-Office-Digital/core-cloud-workflow-terraform-actions/actions/pipeline/resolve-account@1.4.0
+        uses: Home-Office-Digital/core-cloud-workflow-terraform-actions/actions/pipeline/resolve-account@1.6.0
         with:
           deployments-file: ${{ needs.preflight.outputs.deployments-file }}
           component: ${{ matrix.component }}
@@ -294,15 +376,17 @@ jobs:
           state-prefix: ${{ needs.preflight.outputs.state-prefix }}
 
       - name: Git auth
-        uses: Home-Office-Digital/core-cloud-workflow-terraform-actions/actions/pipeline/git-auth@1.4.0
+        uses: Home-Office-Digital/core-cloud-workflow-terraform-actions/actions/pipeline/git-auth@1.6.0
         with:
           github-app-client-id: ${{ secrets.github_app_client_id }}
           github-app-private-key: ${{ secrets.github_app_private_key }}
           git-auth-token: ${{ secrets.git_auth_token }}
 
+      - *load-read-repo-access-keys
+
       - name: Terraform Init
         id: init
-        uses: Home-Office-Digital/core-cloud-workflow-terraform-actions/actions/init@1.4.0
+        uses: Home-Office-Digital/core-cloud-workflow-terraform-actions/actions/init@1.6.0
         with:
           account_id: ${{ steps.account.outputs.account-id }}
           aws-region: ${{ inputs.aws-region }}
@@ -321,14 +405,14 @@ jobs:
 
       - name: Terraform Validate
         if: success() || failure()
-        uses: Home-Office-Digital/core-cloud-workflow-terraform-actions/actions/validate@1.4.0
+        uses: Home-Office-Digital/core-cloud-workflow-terraform-actions/actions/validate@1.6.0
         with:
           terraform-version: ${{ inputs.terraform-version }}
           working-directory: ${{ env.component-working-directory }}
 
       - name: Terraform Plan
         id: plan
-        uses: Home-Office-Digital/core-cloud-workflow-terraform-actions/actions/plan@1.4.0
+        uses: Home-Office-Digital/core-cloud-workflow-terraform-actions/actions/plan@1.6.0
         with:
           account_id: ${{ steps.account.outputs.account-id }}
           aws-region: ${{ inputs.aws-region }}

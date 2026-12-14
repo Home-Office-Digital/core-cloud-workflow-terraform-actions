@@ -60,6 +60,9 @@ on:
       git_auth_token:
         description: "Token for private module sources, used when no GitHub App is set. The workflow configures git for github.com with it."
         required: false
+      read_repo_access_keys:
+        description: "Read-only deploy keys for private or internal module repositories. Pass the caller's READ_REPO_ACCESS_KEYS secret. A repository with a key uses it; other github.com sources use the token above."
+        required: false
       DYNATRACE_ENVIRONMENT_ID:
         required: false
       DYNATRACE_PLATFORM_TOKEN:
@@ -115,6 +118,10 @@ jobs:
           github-app-client-id: ${{ secrets.github_app_client_id }}
           github-app-private-key: ${{ secrets.github_app_private_key }}
           git-auth-token: ${{ secrets.git_auth_token }}
+      - name: Read repo access
+        uses: Home-Office-Digital/core-cloud-workflow-terraform-actions/actions/pipeline/read-repo-access@1.7.0
+        with:
+          read-repo-access-keys: ${{ secrets.read_repo_access_keys }}
 
       # Authenticates per leg, because legs can be in different accounts.
       - name: Discover orphan workspaces
@@ -152,6 +159,10 @@ jobs:
           github-app-client-id: ${{ secrets.github_app_client_id }}
           github-app-private-key: ${{ secrets.github_app_private_key }}
           git-auth-token: ${{ secrets.git_auth_token }}
+      - name: Read repo access
+        uses: Home-Office-Digital/core-cloud-workflow-terraform-actions/actions/pipeline/read-repo-access@1.7.0
+        with:
+          read-repo-access-keys: ${{ secrets.read_repo_access_keys }}
 
       - name: Destroy workspaces
         uses: Home-Office-Digital/core-cloud-workflow-terraform-actions/actions/ephemeral/destroy-workspaces@1.4.0

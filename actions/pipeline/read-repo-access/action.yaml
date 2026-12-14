@@ -1,0 +1,22 @@
+name: "Read repo access"
+description: "Configure git to use read-only deploy keys for private or internal module repositories on github.com, before terraform init."
+# Loads the keys in the caller's READ_REPO_ACCESS_KEYS secret. Each key's comment
+# (git@github.com:<owner>/<repo>.git) names the one repository it reads. With no
+# keys, does nothing.
+#
+# Set with GIT_CONFIG_COUNT/KEY/VALUE and GIT_SSH_COMMAND in $GITHUB_ENV, so the
+# rewrites apply to this job only. Only URLs ending in .git match. A repository
+# with a key uses it; other github.com URLs keep git-auth's token. Requires git 2.31+.
+inputs:
+  read-repo-access-keys:
+    description: "OpenSSH private keys, one per repository. Pass the caller's READ_REPO_ACCESS_KEYS secret."
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Load read repo access keys
+      shell: bash
+      env:
+        READ_REPO_ACCESS_KEYS: ${{ inputs.read-repo-access-keys }}
+      run: ${{ github.action_path }}/read-repo-access.sh

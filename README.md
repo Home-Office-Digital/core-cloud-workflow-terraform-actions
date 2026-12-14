@@ -85,7 +85,7 @@ Set `terraform-dir` and update the caller's `paths` filter. `deployments.json` i
 | --- | --- | --- | --- |
 | `development-environment`, `pre-release-environment`, `release-environment` | deploy (`development-environment` also cleanup) | `development`, `pre-release`, `release` | Environment each trigger deploys to. An empty value disables that trigger. `development-environment` also hosts ephemeral workspaces. |
 | `github_app_client_id`, `github_app_private_key`, `git_auth_token` | all | none | Credentials for private module sources. Both App secrets mint an App token; otherwise `git_auth_token` is used. Set both App secrets or neither. Replaces `pre-exec-script`. Git uses the token for `github.com` for the rest of the job. |
-| `read_repo_access_keys` | `standard-pipeline.yml` | none | Read-only deploy keys for private module repositories, from the caller's `READ_REPO_ACCESS_KEYS` secret. See [Accessing other private/internal repos](#accessing-other-privateinternal-repos). |
+| `read_repo_access_keys` | all, and `standard-pipeline.yml` | none | Read-only deploy keys for private or internal module repositories, from the caller's `READ_REPO_ACCESS_KEYS` secret. A repository with a key uses it; other `github.com` sources use the token above. See [Accessing other private/internal repos](#accessing-other-privateinternal-repos). |
 | `tf-aws-tag-policy-compliance` | deploy, pr-validation | none | `warning` or `error`. Sets `TF_AWS_TAG_POLICY_COMPLIANCE`. |
 | `DYNATRACE_ENVIRONMENT_ID`, `DYNATRACE_PLATFORM_TOKEN` | all | none | Dynatrace provider credentials. |
 | `runner` | all | `ubuntu-latest` | Runner for jobs that call real providers. |
@@ -252,7 +252,7 @@ jobs:
 
 ### Accessing other private/internal repos
 
-A workflow's `GITHUB_TOKEN` can only read its own repository, so `terraform init` can't clone a private or internal module from another repository on its own. `standard-pipeline.yml` loads read-only deploy keys for those repositories when the caller passes `read_repo_access_keys`.
+A workflow's `GITHUB_TOKEN` can only read its own repository, so `terraform init` can't clone a private or internal module from another repository on its own. `standard-pipeline.yml` and the deploy, PR validation and ephemeral cleanup workflows load read-only deploy keys for those repositories when the caller passes `read_repo_access_keys`. They all use the `actions/pipeline/read-repo-access` action. The deploy, PR validation and cleanup workflows run it after `git-auth`.
 
 The keys are created from the automation in `core-cloud-hod-git-configuration`.
 
@@ -266,6 +266,8 @@ Before `terraform init`, the pipeline points that repository's `https://`, `git@
 ```hcl
 source = "git::https://github.com/Home-Office-Digital/core-cloud-codeartifact-tf-module.git?ref=1.1.0"
 ```
+
+Write the source with the `.git` suffix. A source without it, such as `git::https://github.com/<owner>/<repo>?ref=<tag>`, isn't matched to its key and falls back to the token, if one is set.
 
 ### Global tags
 

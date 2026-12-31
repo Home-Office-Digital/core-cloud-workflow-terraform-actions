@@ -272,13 +272,15 @@ Write the source with the `.git` suffix. A source without it, such as `git::http
 ### Global tags
 
 `standard-pipeline.yml` passes the calling repository's `GLOBAL_TAGS`
-configuration variable unchanged as the job-level `GLOBAL_TAGS` environment
-variable. No caller input or `env` is needed, and the value is not parsed or
-renamed to `TF_VAR_global_tags`.
+configuration variable to Terraform as `TF_VAR_global_tags`, and also keeps it as
+the job-level `GLOBAL_TAGS` environment variable. No caller input or `env` is
+needed. If `GLOBAL_TAGS` is unset, `global_tags` is `{}`.
 
-Terraform does not automatically map `GLOBAL_TAGS` to `var.global_tags`.
-Version `1.2.6` does not include this environment variable; use `@main` or a
-release containing the fix.
+Terraform only uses it if the root module declares
+`variable "global_tags" { type = map(string) }` and applies it, for example
+through the AWS provider's `default_tags`. Callers do not need a
+`pre-exec-script` to map the variable. Versions before this change do not set
+`TF_VAR_global_tags`; use a release containing it.
 
 `terraform-multi-env-deploy.yml`, `terraform-pr-validation.yml` and
 `terraform-ephemeral-cleanup.yml` set `TF_VAR_global_tags` on their plan, apply
